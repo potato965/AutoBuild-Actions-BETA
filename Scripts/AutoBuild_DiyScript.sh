@@ -143,6 +143,7 @@ EOF
 			sed -i -- 's:/bin/ash:'/bin/bash':g' ${BASE_FILES}/etc/passwd
 			case "${CONFIG_FILE}" in
 			x86_64)
+				AddPackage maofan huladabang luci-theme-maofan main
 				AddPackage qosmate hudra0 qosmate main
 				AddPackage qosmate hudra0 luci-app-qosmate main
 				
@@ -155,6 +156,9 @@ EOF
 				AddPackage passwall Openwrt-Passwall openwrt-passwall main
 			    AddPackage passwall Openwrt-Passwall openwrt-passwall-packages main
 				
+				AddPackage aurora eamonxg luci-theme-aurora master
+				AddPackage aurora eamonxg luci-app-aurora-config master
+				
 				git clone https://github.com/immortalwrt/packages /tmp/packages
 				git clone https://github.com/immortalwrt/luci /tmp/luci
 				#git clone https://github.com/QiuSimons/luci-app-daed package/dae
@@ -162,9 +166,10 @@ EOF
 				rm -rf feeds/luci/applications/luci-app-daed
 				cp -a /tmp/packages/net/daed feeds/packages/net/daed
 				cp -a /tmp/luci/applications/luci-app-daed feeds/luci/applications/luci-app-daed
-				#cd package/dae
-				#git checkout e7040afc92a3bff4b9e4fca381e7e14a7be1b75e
-				#cd -
+				
+				rm -r ${FEEDS_LUCI}/luci-theme-argon*
+				rm -r ${FEEDS_LUCI}/luci-app-argon-config
+				AddPackage argonv3 jerrykuku luci-theme-argon master
 				
 				sed -i 's/^local excluded_domain = {.*/local excluded_domain = {}/' package/passwall/openwrt-passwall/luci-app-passwall/root/usr/share/passwall/rule_update.lua
 				
