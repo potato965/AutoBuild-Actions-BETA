@@ -10,17 +10,17 @@ on:
   repository_dispatch:
   ## Git Push 时触发编译(不要删除此行注释)
   #push:
-  #  branches: 
+  #  branches:
   #    - master
-  
+
   ## 定时触发编译(不要删除此行注释)
   #schedule:
   #  - cron: 0 8 * * 5
-  
+
   ## 重新点亮 Star 时触发编译(不要删除此行注释)
   #watch:
   #  types: [started]
-  
+
   ### 界面控制部分 ( 以下内容请保持不变, 如有需要仅修改 options 选项 )
   workflow_dispatch:
     inputs:
@@ -84,42 +84,27 @@ jobs:
 
     steps:
 
-    - name: "Optimize disk space"
-      if: env.DELETE_USELESS_FILES == 'true' && !cancelled()
-      uses: "hugoalh/disk-space-optimizer-ghaction@v0.8.0"
-      with:
-        operate_sudo: "True"
-        general_include: ".+"
-        general_exclude: |-
-          ^GCC$
-          ^G\+\+$
-          Clang
-          LLVM
-        docker_include: ".+"
-        docker_prune: "True"
-        docker_clean: "True"
-        apt_prune: "True"
-        apt_clean: "True"
-        homebrew_prune: "True"
-        homebrew_clean: "True"
-        npm_prune: "True"
-        npm_clean: "True"
-        os_swap: "True"
-
+    # 已移除原来重复使用的 hugoalh/disk-space-optimizer-ghaction：
+    # 它的 os_swap 会被下面的 maximize-build-space 直接删掉重建，属于重复且互相干扰的操作。
+    # easimon 这一步已经包含 dotnet/android/haskell/codeql/docker 镜像的清理。
     - name: Free up disk space
       if: env.DELETE_USELESS_FILES == 'true' && !cancelled()
+      # 建议后续固定到具体 tag 或 commit SHA，避免 @master 变更导致意外
       uses: easimon/maximize-build-space@master
-      with: 
-        root-reserve-mb: 2048
-        swap-size-mb: 1
+      with:
+        # 根目录至少留 4GB 给 apt / 临时文件 / Runner 自身日志（原来是 2048MB，太小）
+        root-reserve-mb: 4096
+        # OpenWrt 编译较吃内存，给 4GB swap（原来是 1MB，等于没有）
+        swap-size-mb: 4096
         remove-dotnet: 'true'
         remove-android: 'true'
         remove-haskell: 'true'
         remove-codeql: 'true'
         remove-docker-images: 'true'
+        # 不指定 build-mount-path 时默认挂载到 $GITHUB_WORKSPACE
 
     - name: Checkout
-      uses: actions/checkout@main
+      uses: actions/checkout@v4
       with:
         fetch-depth: 0
 
@@ -183,8 +168,6 @@ jobs:
       env:
         DEBIAN_FRONTEND: noninteractive
       run: |
-        sudo mkdir -p /workdir
-        sudo chown $USER:$GROUPS /workdir
         sudo -E apt update
         sudo -E apt -y full-upgrade
         sudo -E apt-get -y install busybox build-essential cmake asciidoc binutils bzip2 gawk gettext git libncurses5-dev libz-dev patch unzip zlib1g-dev lib32gcc-s1 libc6-dev-i386 subversion flex uglifyjs git-core gcc-multilib g++-multilib p7zip p7zip-full msmtp libssl-dev texinfo libreadline-dev libglib2.0-dev xmlto qemu-utils upx libelf-dev autoconf automake libtool autopoint ccache curl wget vim nano python2.7 python3 python3-pip python3-ply haveged lrzsz device-tree-compiler scons antlr3 gperf intltool mkisofs rsync
@@ -193,9 +176,11 @@ jobs:
         sudo timedatectl set-timezone "Asia/Shanghai"
 
     - name: Clone Openwrt Source Code
+      # 关键修复：不再 clone 到 /workdir 再软链。
+      # maximize-build-space 只把 $GITHUB_WORKSPACE 挂到大容量 LVM 上，
+      # /workdir 仍在根目录（仅剩 4GB），OpenWrt 的 build_dir/staging_dir 会瞬间写满根分区。
       run: |
         git clone -b $REPO_BRANCH $REPO_URL openwrt
-        ln -sf /workdir/openwrt $GITHUB_WORKSPACE/openwrt
         cd openwrt
         ./scripts/feeds update -a
         ./scripts/feeds install -a
@@ -213,7 +198,7 @@ jobs:
     - name: Run Diy Scripts
       run: |
         echo "Free space:"
-        df -h
+        df -h / "$GITHUB_WORKSPACE"
         chmod +x Scripts/AutoBuild_*.sh
         cd openwrt
         if [ "${{ env.CACHE_ACCELERATE }}" == true ]
@@ -252,14 +237,14 @@ jobs:
         Firmware_Diy_End
 
     - name: Upload Firmware to Artifacts
-      uses: actions/upload-artifact@main
+      uses: actions/upload-artifact@v4
       if: env.UPLOAD_ARTIFACTS == 'true' && steps.compile.outcome == 'success' && !cancelled()
       with:
         name: ${{ env.CONFIG_FILE }}_firmware_${{ env.Compile_Date }}
         path: openwrt/bin/Firmware
 
     - name: Upload bin to Artifacts
-      uses: actions/upload-artifact@main
+      uses: actions/upload-artifact@v4
       if: env.UPLOAD_BIN_ARTIFACTS == 'true' && steps.compile.outcome == 'success' && !cancelled()
       with:
         name: ${{ env.CONFIG_FILE }}_bin_${{ env.Compile_Date }}
@@ -274,12 +259,12 @@ jobs:
         file_glob: true
         tag: AutoUpdate
         overwrite: true
-        
+
     - name: Refresh API (1/2)
       if: env.UPLOAD_RELEASES == 'true' && steps.compile.outcome == 'success' && !cancelled()
       run: |
         wget https://api.github.com/repos/${{github.repository}}/releases/tags/AutoUpdate -O API
-        
+
     - name: Refresh API (2/2)
       if: env.UPLOAD_RELEASES == 'true' && steps.compile.outcome == 'success' && !cancelled()
       uses: svenstaro/upload-release-action@v2
@@ -289,6 +274,16 @@ jobs:
         file_glob: true
         tag: AutoUpdate
         overwrite: true
+
+    - name: Disk report (always)
+      if: always()
+      run: |
+        echo "=== df -h ==="
+        df -h / "$GITHUB_WORKSPACE" || true
+        echo "=== df -i ==="
+        df -i / || true
+        echo "=== top dirs in workspace ==="
+        sudo du -xh "$GITHUB_WORKSPACE" --max-depth=2 2>/dev/null | sort -rh | head -15 || true
 
     - name: Delete old Workflow Runs
       continue-on-error: true
